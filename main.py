@@ -1,18 +1,16 @@
 from fastapi import FastAPI
-from models.schemas import Email
-from agents.mail_agent import MailAgent
+from core.orchestrator import paxa_boss
 
 app = FastAPI(title="PAXA AI Assistant API")
-mail_agent = MailAgent() # Initialize the agent
 
 @app.get("/")
 async def root():
-    return {"status": "online"}
+    return {"status": "online", "message": "PAXA Boss is in the building!"}
 
-@app.post("/api/v1/test-mail-extraction")
-async def test_mail(email: Email):
+@app.post("/api/v1/chat")
+async def chat_with_paxa(message: str):
     """
-    Test endpoint to see if the Mail Agent can process a dummy email.
+    The main entrance for the user to talk to PAXA.
     """
-    result = await mail_agent.analyze_email(email)
-    return {"analysis": result}
+    response = await paxa_boss.route_request(message)
+    return {"paxa_response": response}
