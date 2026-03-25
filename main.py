@@ -1,20 +1,18 @@
 from fastapi import FastAPI
-from pydantic import BaseModel
+from models.schemas import Email
+from agents.mail_agent import MailAgent
 
-# Initialize the PAXA API
-app = FastAPI(
-    title="PAXA AI Assistant API",
-    description="The core backend for PAXA",
-    version="1.0.0"
-)
+app = FastAPI(title="PAXA AI Assistant API")
+mail_agent = MailAgent() # Initialize the agent
 
-# A simple health-check route to make sure the server is awake
 @app.get("/")
 async def root():
-    return {"status": "online", "message": "PAXA Backend Engine is running!"}
+    return {"status": "online"}
 
-# A placeholder route for when we connect the AI later
-@app.post("/api/v1/process-text")
-async def process_text(text: str):
-    # Later, this will send the text to your Orchestrator/Agents!
-    return {"received_text": text, "status": "pending_ai_processing"}
+@app.post("/api/v1/test-mail-extraction")
+async def test_mail(email: Email):
+    """
+    Test endpoint to see if the Mail Agent can process a dummy email.
+    """
+    result = await mail_agent.analyze_email(email)
+    return {"analysis": result}
