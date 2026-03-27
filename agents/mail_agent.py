@@ -1,33 +1,19 @@
 from .base_agent import BaseAgent
-from models.schemas import Email, AgentResponse, Task
-import json
 
 class MailAgent(BaseAgent):
     def __init__(self):
-        # We give the Agent its specific instructions (System Prompt)
         instructions = (
-            "You are PAXA's Mail Specialist. Your job is to read emails and "
-            "extract actionable tasks. You must respond ONLY in valid JSON format "
-            "matching the AgentResponse schema."
+            "You are PAXA's Mail Specialist. Your job is to extract actionable tasks, "
+            "deadlines, and urgent items from the user's request. "
+            "You must ALWAYS respond in valid JSON format."
         )
         super().__init__(role_description=instructions)
 
-    async def analyze_email(self, email: Email) -> AgentResponse:
+    async def extract_tasks(self, user_query: str):
         """
-        Takes a raw email and uses AI to turn it into structured tasks.
+        Takes a natural language request about emails and extracts tasks using the LLM.
         """
-        prompt = f"""
-        Analyze this email:
-        From: {email.sender}
-        Subject: {email.subject}
-        Body: {email.body}
+        prompt = f"Analyze this mail request: {user_query}"
         
-        Extract any tasks, deadlines, and suggest a polite reply.
-        """
-        
-        # Call the LLM (inherited from BaseAgent)
-        raw_ai_output = await self._call_llm(prompt)
-        
-        # In a real app, we'd parse the JSON string back into an AgentResponse object
-        # For now, let's just return what the AI said
-        return raw_ai_output
+        # This calls the OpenAI logic we just built in BaseAgent!
+        return await self._call_llm(prompt)

@@ -2,37 +2,29 @@ import os
 from openai import AsyncOpenAI
 from dotenv import load_dotenv
 
-# Load the secret keys from the .env file
+# This loads the secret key from your .env file
 load_dotenv()
 
 class BaseAgent:
     def __init__(self, role_description: str):
-        """
-        Initializes the agent with a specific role and connects it to OpenAI.
-        """
-        # We grab the API key securely from your environment
-        api_key = os.getenv("OPENAI_API_KEY")
-        if not api_key or api_key == "your-api-key-goes-here":
-            print("WARNING: OpenAI API key is missing or invalid. Check your .env file.")
-            
-        self.client = AsyncOpenAI(api_key=api_key)
         self.role_description = role_description
-        self.model = "gpt-3.5-turbo" # We can change this to gpt-4 later if needed
+        # Initialize the connection to OpenAI
+        self.client = AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 
-    async def _call_llm(self, prompt: str) -> str:
+    async def _call_llm(self, user_prompt: str):
         """
-        The core engine. This talks to OpenAI and returns the AI's response.
+        The actual call to OpenAI's GPT-4o-mini.
         """
         try:
             response = await self.client.chat.completions.create(
-                model=self.model,
+                model="gpt-4o-mini",
                 messages=[
                     {"role": "system", "content": self.role_description},
-                    {"role": "user", "content": prompt}
+                    {"role": "user", "content": user_prompt}
                 ],
-                temperature=0.2 # Lower temperature = more logical/strict output
+                # This forces the AI to reply in structured JSON, not regular chat text!
+                response_format={ "type": "json_object" } 
             )
             return response.choices[0].message.content
-            
         except Exception as e:
-            return f"Error communicating with AI: {str(e)}"
+            return f'{{"error": "Failed calling AI: {str(e)}"}}'
