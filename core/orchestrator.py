@@ -1,30 +1,37 @@
 from agents.mail_agent import MailAgent
-# We will import CalendarAgent here later!
+from agents.calendar_agent import CalendarAgent # Now officially hired!
 
 class Orchestrator:
     def __init__(self):
-        # Initialize all the specialized agents
+        # Initialize our specialist team
         self.mail_agent = MailAgent()
-        # self.calendar_agent = CalendarAgent()
+        self.calendar_agent = CalendarAgent()
 
     async def route_request(self, user_input: str):
         """
-        The Brain: Decides where to send the user's request.
+        The Brain: Upgraded to detect more intent keywords.
         """
         user_input_lower = user_input.lower()
 
-        # Simple logic for now; we can upgrade this to AI-routing later
-        if "email" in user_input_lower or "mail" in user_input_lower:
-            print(f"Orchestrator: Routing to Mail Agent...")
-            # For now, we'll return a placeholder message
-            return "Routing this to your Mail Specialist..."
+        # Keywords for Mail Agent
+        mail_keywords = ["email", "mail", "inbox", "gmail", "message"]
         
-        elif "calendar" in user_input_lower or "meeting" in user_input_lower:
-            print(f"Orchestrator: Routing to Calendar Agent...")
-            return "Routing this to your Calendar Specialist..."
-        
-        else:
-            return "I'm not sure which agent should handle this. Can you clarify?"
+        # Keywords for Calendar Agent
+        calendar_keywords = ["calendar", "meeting", "schedule", "appointment", "event", "zoom"]
 
-# Create a single instance to be used by the API
+        # 1. Check if it's a Mail Task
+        if any(word in user_input_lower for word in mail_keywords):
+            print(f"Orchestrator: Routing to Mail Agent...")
+            return "PAXA: Sending this to your Mail Specialist. 📧"
+        
+        # 2. Check if it's a Calendar Task
+        elif any(word in user_input_lower for word in calendar_keywords):
+            print(f"Orchestrator: Routing to Calendar Agent...")
+            return "PAXA: Sending this to your Calendar Specialist. 📅"
+        
+        # 3. Fallback
+        else:
+            return "PAXA: I'm not sure if you want to check your mail or your calendar. Could you clarify?"
+
+# Create the singleton instance
 paxa_boss = Orchestrator()
