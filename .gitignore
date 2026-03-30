@@ -1,14 +1,10 @@
 # Environments
 venv/
-env/
-
-# API Keys and Secrets
 .env
 
-# Python Cache
+# Python cache
 __pycache__/
 *.pyc
 
-# IDEs
-.vscode/
-.idea/
+# Mac OS (just in case)
+.DS_Store
