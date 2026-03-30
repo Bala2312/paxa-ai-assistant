@@ -8,3 +8,7 @@ __pycache__/
 
 # Mac OS (just in case)
 .DS_Store
+
+# Google API Secrets
+credentials.json
+token.json
