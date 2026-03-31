@@ -1,7 +1,6 @@
 import sqlite3
 import os
 
-# This will create a local database file right in your project folder
 DB_PATH = "paxa_memory.db"
 
 def init_db():
@@ -19,12 +18,21 @@ def init_db():
         )
     ''')
     
+    # NEW: Table for the To-Do list
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS tasks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            description TEXT,
+            status TEXT DEFAULT 'pending',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+    
     conn.commit()
     conn.close()
-    print("Database initialized!")
+    print("Database initialized with Tasks table!")
 
 def save_message(role: str, content: str):
-    """Saves a single message to the database."""
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
     cursor.execute('INSERT INTO chat_history (role, content) VALUES (?, ?)', (role, content))
@@ -32,19 +40,37 @@ def save_message(role: str, content: str):
     conn.close()
 
 def get_chat_history(limit=5):
-    """Fetches the last few interactions to give PAXA context."""
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
-    
-    # We fetch the last N messages, but order them chronologically for the AI
     cursor.execute('''
         SELECT role, content FROM (
             SELECT id, role, content FROM chat_history ORDER BY id DESC LIMIT ?
         ) ORDER BY id ASC
-    ''', (limit * 2,)) # limit * 2 because a conversation is 1 user msg + 1 AI msg
-    
+    ''', (limit * 2,))
     rows = cursor.fetchall()
     conn.close()
-    
-    # Format it exactly how Groq expects it
     return [{"role": row[0], "content": row[1]} for row in rows]
+
+# --- NEW TASK FUNCTIONS ---
+
+def add_task(description: str):
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute('INSERT INTO tasks (description) VALUES (?)', (description,))
+    conn.commit()
+    conn.close()
+
+def get_pending_tasks():
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute("SELECT id, description FROM tasks WHERE status = 'pending'")
+    rows = cursor.fetchall()
+    conn.close()
+    return rows
+
+def complete_task(task_id: int):
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute("UPDATE tasks SET status = 'completed' WHERE id = ?", (task_id,))
+    conn.commit()
+    conn.close()
