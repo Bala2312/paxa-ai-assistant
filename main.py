@@ -1,6 +1,20 @@
 from fastapi import FastAPI
 import json  # <-- We need this to parse the AI's string!
 from core.orchestrator import paxa_boss
+from fastapi import FastAPI
+from pydantic import BaseModel
+from core.orchestrator import paxa_boss
+from services.db_service import init_db
+
+# Initialize the database on startup
+init_db()
+
+app = FastAPI(
+    title="PAXA AI Assistant API",
+    description="The backend API for the Personal AI eXecutive Assistant.",
+    version="0.1.0"
+)
+
 
 app = FastAPI(
     title="PAXA AI Assistant API",
