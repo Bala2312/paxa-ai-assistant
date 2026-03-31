@@ -1,11 +1,12 @@
 import os
 import datetime
+import json
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from google.auth.transport.requests import Request
 from googleapiclient.discovery import build
 
-# We include BOTH Gmail and Calendar scopes so they share one login token!
+# Dual SCOPES for Gmail and Calendar
 SCOPES = [
     'https://www.googleapis.com/auth/gmail.readonly',
     'https://www.googleapis.com/auth/calendar'
@@ -27,14 +28,11 @@ def get_calendar_service():
             
     return build('calendar', 'v3', credentials=creds)
 
+# 1. READ: Get Today's Schedule
 def get_todays_schedule():
-    """Fetches the next 10 upcoming events from the user's calendar."""
     try:
         service = get_calendar_service()
-        
-        # Get current time in UTC
         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
-        
         events_result = service.events().list(
             calendarId='primary', timeMin=now,
             maxResults=10, singleEvents=True,
@@ -42,16 +40,48 @@ def get_todays_schedule():
         ).execute()
         
         events = events_result.get('items', [])
-        
-        if not events:
-            return "No upcoming events found for today."
-        
-        schedule = []
-        for event in events:
-            # Grab the start time (handles both timed events and all-day events)
-            start = event['start'].get('dateTime', event['start'].get('date'))
-            schedule.append({"time": start, "summary": event['summary']})
-            
-        return schedule
+        return [{"time": e['start'].get('dateTime', e['start'].get('date')), "summary": e['summary']} for e in events] if events else "Clear schedule! 🎉"
     except Exception as e:
-        return f"Error fetching calendar: {str(e)}"
+        return f"Error: {str(e)}"
+
+# 2. CHECK: Conflict Detection Logic (CRITICAL for Submission 3)
+def check_for_conflicts(start_time_iso):
+    """
+    Checks if an event exists within a 1-hour window of the requested time.
+    """
+    try:
+        service = get_calendar_service()
+        # Parse the start time and create a 1-hour end window
+        start_dt = datetime.datetime.fromisoformat(start_time_iso.replace('Z', ''))
+        end_dt = (start_dt + datetime.timedelta(hours=1)).isoformat() + "Z"
+        
+        events_result = service.events().list(
+            calendarId='primary', 
+            timeMin=start_time_iso if 'Z' in start_time_iso else start_time_iso + "Z",
+            timeMax=end_time_iso, 
+            singleEvents=True
+        ).execute()
+        
+        return events_result.get('items', [])
+    except Exception:
+        return []
+
+# 3. WRITE: Add Event to Calendar
+def add_calendar_event(summary, start_time_iso):
+    try:
+        service = get_calendar_service()
+        start_dt = datetime.datetime.fromisoformat(start_time_iso.replace('Z', ''))
+        end_time_iso = (start_dt + datetime.timedelta(hours=1)).isoformat() + "Z"
+        
+        event = {
+            'summary': summary,
+            'description': 'Created by PAXA AI',
+            'start': {'dateTime': start_time_iso if 'Z' in start_time_iso else start_time_iso + "Z"},
+            'end': {'dateTime': end_time_iso},
+            'reminders': {'useDefault': False, 'overrides': [{'method': 'popup', 'minutes': 60}]}
+        }
+        
+        result = service.events().insert(calendarId='primary', body=event).execute()
+        return result.get('htmlLink')
+    except Exception as e:
+        return f"Error adding event: {e}"

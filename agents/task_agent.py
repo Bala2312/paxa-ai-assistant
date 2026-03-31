@@ -1,6 +1,7 @@
 import json
 from agents.base_agent import BaseAgent
-from services.db_service import add_task, get_pending_tasks, complete_task
+# UPDATED: Using new function names from db_service
+from services.db_service import add_proactive_task, get_pending_tasks, complete_task
 
 class TaskAgent(BaseAgent):
     def __init__(self):
@@ -24,10 +25,11 @@ class TaskAgent(BaseAgent):
             data = json.loads(json_str)
             action = data.get("action")
             
-            # 3. Execute the database action based on the AI's decision!
+            # 3. Execute the database action using SQLAlchemy logic
             if action == "add":
                 task_desc = data.get("task_description")
-                add_task(task_desc)
+                # UPDATED: Use the new function name
+                add_proactive_task(task_desc, priority="Medium")
                 return f"✅ I've added **'{task_desc}'** to your to-do list."
                 
             elif action == "list":
@@ -37,12 +39,14 @@ class TaskAgent(BaseAgent):
                 
                 response = "📋 **Here is your current To-Do list:**\n"
                 for t in tasks:
-                    response += f"- [ID: {t[0]}] {t[1]}\n"
+                    # UPDATED: Accessing attributes via .id and .description (SQLAlchemy style)
+                    response += f"- [ID: {t.id}] {t.description} (Priority: {t.priority})\n"
                 return response
                 
             elif action == "complete":
                 task_id = data.get("task_id")
                 if task_id:
+                    # We will ensure this function exists in db_service next
                     complete_task(task_id)
                     return f"✅ Marked task #{task_id} as complete!"
                 return "I couldn't figure out which task ID you wanted to complete."
