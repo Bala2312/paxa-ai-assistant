@@ -40,17 +40,10 @@ from services.db_service import (
     SessionLocal, TaskFollowup
 )
 
-
-
 from fastapi import FastAPI
 from core.orchestrator import paxa_boss
 # ... import any other things you need here ...
 
-app = FastAPI()
-
-@app.get("/")
-def health_check():
-    return {"status": "healthy", "message": "PAXA Backend is active"}
 # --- PAXA Background Heartbeat ---
 async def paxa_heartbeat():
     """Proactive background process: Inbox Scanning + Scheduling Briefs."""
@@ -98,6 +91,10 @@ async def lifespan(app: FastAPI):
     heartbeat_task.cancel()
 
 app = FastAPI(title="PAXA Assistant PRO", version="0.4.0", lifespan=lifespan)
+
+@app.get("/")
+def health_check():
+    return {"status": "healthy", "message": "PAXA Backend is active"}
 
 # --- UI DATA ENDPOINTS ---
 
