@@ -1,8 +1,15 @@
 import os 
+
 if not os.path.exists("credentials.json") and os.getenv("GOOGLE_CREDENTIALS_CONTENT"):
     print("Cloud environment detected: Recreating credentials.json...")
     with open("credentials.json", "w") as f:
         f.write(os.getenv("GOOGLE_CREDENTIALS_CONTENT"))
+
+# Recreate token.json (Bypasses the browser popup check)
+if not os.path.exists("token.json") and os.getenv("GOOGLE_TOKEN_CONTENT"):
+    print("Cloud environment detected: Recreating token.json...")
+    with open("token.json", "w") as f:
+        f.write(os.getenv("GOOGLE_TOKEN_CONTENT"))
 import asyncio
 import json
 from contextlib import asynccontextmanager
