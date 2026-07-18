@@ -9,6 +9,13 @@ from services.db_service import (
     SessionLocal, TaskFollowup
 )
 
+import os
+
+# Automatically reconstruct credentials.json from the cloud environment variable on boot
+if not os.path.exists("credentials.json") and os.getenv("GOOGLE_CREDENTIALS_CONTENT"):
+    with open("credentials.json", "w") as f:
+        f.write(os.getenv("GOOGLE_CREDENTIALS_CONTENT"))
+
 # --- PAXA Background Heartbeat ---
 async def paxa_heartbeat():
     """Proactive background process: Inbox Scanning + Scheduling Briefs."""
