@@ -2,9 +2,12 @@ import streamlit as st
 import requests
 import re
 from datetime import datetime
+import os
 
+IS_DOCKER = os.environ.get("DOCKER_ENV", "false") == "true"
+HOST = "backend:8000" if IS_DOCKER else "localhost:8000"
 # Backend Endpoints
-BASE_URL = "http://localhost:8000/api/v1"
+BASE_URL = f"http://{HOST}/api/v1"
 CHAT_URL = f"{BASE_URL}/chat"
 EXECUTE_URL = f"{BASE_URL}/execute-action"
 TASKS_URL = f"{BASE_URL}/tasks"
