@@ -62,7 +62,7 @@ class BaseAgent:
         
         # Inject chat history for context-aware responses
         try:
-            history = get_chat_history(limit=5)
+            history = get_chat_history(limit=1)
             messages.extend(history)
         except Exception:
             pass # Fallback if DB is busy

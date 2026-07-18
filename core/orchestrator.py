@@ -27,33 +27,37 @@ class Orchestrator:
                 clean_name = input_lower.replace("delete", "").replace("remove", "").replace("the", "").replace("meeting", "").strip()
                 response = await self.mail_agent.delete_calendar_event(clean_name)
 
-            # B. AGENDA / TODAY'S EVENTS (Priority Fix)
-            # This ensures "what events today" hits the search logic, not creation logic
+            # B. AGENDA / TODAY'S EVENTS
             elif any(word in input_lower for word in ["what events", "agenda", "show my calendar", "what do i have today"]):
                 print("🧠 Orchestrator: Routing to Calendar Agent (Search)...")
                 response = await self.calendar_agent.process_calendar_request(user_input)
 
-            # C. CALENDAR & SCHEDULING (Creation/Checking)
+            # C. CALENDAR & SCHEDULING
             elif any(word in input_lower for word in ["calendar", "schedule", "clash", "meeting", "appointment", "at 2pm", "at 3pm", "at 4pm", "at 1pm"]):
                 print("🧠 Orchestrator: Routing to Calendar Agent (Scheduling)...")
                 response = await self.calendar_agent.process_calendar_request(user_input)
             
-            # D. EMAIL OPERATIONS (Task Extraction)
+            # D. EMAIL DRAFTING & REPLYING ( NEW: Must be above extraction)
+            elif any(word in input_lower for word in ["draft", "reply", "compose", "write an email"]):
+                print("🧠 Orchestrator: Routing to Mail Agent (Drafting)...")
+                response = await self.mail_agent.draft_email(user_input)
+            
+            # E. EMAIL OPERATIONS (Task Extraction - Read Only)
             elif any(word in input_lower for word in ["email", "inbox", "mail", "read", "check", "send"]):
-                print("🧠 Orchestrator: Routing to Mail Agent...")
-                # Ensure your MailAgent prompt is updated to NOT create events!
+                print("🧠 Orchestrator: Routing to Mail Agent (Extraction)...")
                 response = await self.mail_agent.extract_tasks(user_input)
                 
-            # E. TASK MANAGEMENT
+            # F. TASK MANAGEMENT
             elif any(word in input_lower for word in ["task", "todo", "to-do", "remind", "list"]):
                 print("🧠 Orchestrator: Routing to Task Agent...")
                 response = await self.task_agent.process_task(user_input)
                 
-            # F. GENERAL CHAT (Fallback)
+            # G. GENERAL CHAT (Fallback)
             else:
                 print("🧠 Orchestrator: Routing to General Chat...")
                 response = await self.task_agent._call_llm(
-                    f"User: {user_input}. Respond as PAXA, a professional executive assistant.", 
+                    f"User: {user_input}. Respond as PAXA, a professional executive assistant. "
+                    f"IMPORTANT: Provide ONLY the conversational text. Do not include action tags, IDs, or JSON.", 
                     require_json=False
                 )
 

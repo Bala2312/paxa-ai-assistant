@@ -65,15 +65,24 @@ def extract_recipient(text):
     match = re.search(r'[\w\.-]+@[\w\.-]+', text)
     return match.group(0) if match else "me"
 
+# Helper to clean the AI response if it gets too "chatty"
+def clean_paxa_reply(text):
+    # If the response contains our specific Task List emoji, 
+    # we grab only the latest part to avoid repeating old ID summaries.
+    if "📋" in text:
+        parts = text.split("📋")
+        return f"📋 {parts[-1].strip()}"
+    return text
+
 if "messages" not in st.session_state:
     st.session_state.messages = []
 
-# Display Chat History
+# Display Chat History (with cleaning logic)
 for message in st.session_state.messages:
     with st.chat_message(message["role"]):
         st.markdown(message["content"])
 
-# Human-in-the-Loop Logic for Email Drafts
+# --- HUMAN-IN-THE-LOOP: EMAIL DRAFTS ---
 if len(st.session_state.messages) > 0:
     last_msg = st.session_state.messages[-1]
     if last_msg["role"] == "assistant" and "[DRAFT]" in last_msg["content"]:
@@ -83,26 +92,56 @@ if len(st.session_state.messages) > 0:
             if st.button("✅ Approve & Send"):
                 with st.spinner("Sending..."):
                     target = extract_recipient(last_msg["content"])
-                    body = last_msg["content"].split("[DRAFT]")[-1].strip()
-                    payload = {"action_type": "send_email", "recipient": target, "subject": "Re: PAXA Follow-up", "body": body}
-                    requests.post(EXECUTE_URL, params=payload)
-                    st.session_state.messages.append({"role": "assistant", "content": f"✅ Sent to {target}."})
-                    st.rerun()
-        with c2: st.button("✏️ Edit")
-        with c3: st.button("❌ Reject")
+                    raw_text = last_msg["content"]
+                    # Extract text AFTER "Body:" and strip the [DRAFT] tag
+                    body_text = raw_text.split("Body:")[-1].replace("[DRAFT]", "").strip() if "Body:" in raw_text else raw_text.replace("[DRAFT]", "").strip()
+                    
+                    payload = {
+                        "action_type": "send_email", 
+                        "recipient": target, 
+                        "subject": "Re: Urgent Update", 
+                        "body": body_text
+                    }
+                    
+                    try:
+                        requests.post(EXECUTE_URL, params=payload)
+                        st.session_state.messages.append({"role": "assistant", "content": f"✅ Email successfully sent to {target}!"})
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Failed to send: {e}")
+                        
+        with c2: 
+            if st.button("✏️ Edit"):
+                st.info("Edit feature coming soon! For now, please re-prompt PAXA.")
+        with c3: 
+            if st.button("❌ Reject"):
+                st.session_state.messages.append({"role": "assistant", "content": "❌ Draft rejected."})
+                st.rerun()
 
-# The Chat Input Box
+# --- CHAT INPUT & PROCESSING ---
 if prompt := st.chat_input("Ask PAXA to read mail, schedule meetings, or check for clashes..."):
+    # Add User Message
     st.session_state.messages.append({"role": "user", "content": prompt})
     with st.chat_message("user"):
         st.markdown(prompt)
 
     with st.chat_message("assistant"):
-        with st.spinner("Processing..."):
+        with st.spinner("PAXA is thinking..."):
             try:
+                # 1. Call Backend
                 response = requests.post(CHAT_URL, params={"message": prompt})
-                bot_reply = response.json()["paxa_response"]
+                raw_reply = response.json()["paxa_response"]
+                
+                # 2. Clean the reply to prevent "Wall of Text" loops
+                bot_reply = clean_paxa_reply(raw_reply)
+                
+                # 3. Display and Save
                 st.markdown(bot_reply)
                 st.session_state.messages.append({"role": "assistant", "content": bot_reply})
+                
+                # 4. Handle Logic-specific UI Refreshes
+                if "[DRAFT]" in bot_reply or "📋" in bot_reply:
+                    st.rerun()
+                    
             except Exception as e:
                 st.error(f"Backend Offline: {e}")
