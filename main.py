@@ -1,3 +1,8 @@
+import os 
+if not os.path.exists("credentials.json") and os.getenv("GOOGLE_CREDENTIALS_CONTENT"):
+    print("Cloud environment detected: Recreating credentials.json...")
+    with open("credentials.json", "w") as f:
+        f.write(os.getenv("GOOGLE_CREDENTIALS_CONTENT"))
 import asyncio
 import json
 from contextlib import asynccontextmanager
@@ -9,13 +14,17 @@ from services.db_service import (
     SessionLocal, TaskFollowup
 )
 
-import os
 
-# Automatically reconstruct credentials.json from the cloud environment variable on boot
-if not os.path.exists("credentials.json") and os.getenv("GOOGLE_CREDENTIALS_CONTENT"):
-    with open("credentials.json", "w") as f:
-        f.write(os.getenv("GOOGLE_CREDENTIALS_CONTENT"))
 
+from fastapi import FastAPI
+from core.orchestrator import paxa_boss
+# ... import any other things you need here ...
+
+app = FastAPI()
+
+@app.get("/")
+def health_check():
+    return {"status": "healthy", "message": "PAXA Backend is active"}
 # --- PAXA Background Heartbeat ---
 async def paxa_heartbeat():
     """Proactive background process: Inbox Scanning + Scheduling Briefs."""
