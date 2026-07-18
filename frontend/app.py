@@ -4,10 +4,19 @@ import re
 from datetime import datetime
 import os
 
-IS_DOCKER = os.environ.get("DOCKER_ENV", "false") == "true"
-HOST = "backend:8000" if IS_DOCKER else "localhost:8000"
+# 1. Dynamic Cloud Environment Check
+BACKEND_URL = os.environ.get("BACKEND_URL")
+
+if BACKEND_URL:
+    # Ensure there's no trailing slash if provided in the env variables
+    BASE_URL = f"{BACKEND_URL.rstrip('/')}/api/v1"
+else:
+    # Fallback to local machine setups (Docker or standalone localhost)
+    IS_DOCKER = os.environ.get("DOCKER_ENV", "false") == "true"
+    HOST = "backend:8000" if IS_DOCKER else "localhost:8000"
+    BASE_URL = f"http://{HOST}/api/v1"
+
 # Backend Endpoints
-BASE_URL = f"http://{HOST}/api/v1"
 CHAT_URL = f"{BASE_URL}/chat"
 EXECUTE_URL = f"{BASE_URL}/execute-action"
 TASKS_URL = f"{BASE_URL}/tasks"
