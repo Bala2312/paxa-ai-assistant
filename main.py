@@ -1,15 +1,34 @@
 import os 
+import sys
 
-if not os.path.exists("credentials.json") and os.getenv("GOOGLE_CREDENTIALS_CONTENT"):
-    print("Cloud environment detected: Recreating credentials.json...")
-    with open("credentials.json", "w") as f:
-        f.write(os.getenv("GOOGLE_CREDENTIALS_CONTENT"))
+def write_cloud_file(filename, env_var_name):
+    content = os.getenv(env_var_name)
+    if content:
+        # Path 1: Root directory folder
+        paths = [filename, os.path.join("services", filename)]
+        for path in paths:
+            dir_name = os.path.dirname(path)
+            if dir_name and not os.path.exists(dir_name):
+                os.makedirs(dir_name, exist_ok=True)
+            with open(path, "w") as f:
+                f.write(content)
+        print(file=sys.stderr) # Clear log line
 
-# Recreate token.json (Bypasses the browser popup check)
-if not os.path.exists("token.json") and os.getenv("GOOGLE_TOKEN_CONTENT"):
-    print("Cloud environment detected: Recreating token.json...")
-    with open("token.json", "w") as f:
-        f.write(os.getenv("GOOGLE_TOKEN_CONTENT"))
+# Write credentials and tokens to all potential paths
+write_cloud_file("credentials.json", "GOOGLE_CREDENTIALS_CONTENT")
+write_cloud_file("token.json", "GOOGLE_TOKEN_CONTENT")
+
+try:
+    from google_auth_oauthlib.flow import InstalledAppFlow
+    def disabled_run_local_server(*args, **kwargs):
+        raise RuntimeError(
+            "Google OAuth attempted a browser login! This means your token.json "
+            "is either missing from the Render Env Variables, or it has expired. "
+            "Please check your Render Environment settings."
+        )
+    InstalledAppFlow.run_local_server = disabled_run_local_server
+except ImportError:
+    pass
 import asyncio
 import json
 from contextlib import asynccontextmanager
