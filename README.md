@@ -4,7 +4,8 @@ An assistant that reads your inbox, runs your calendar and keeps your tasks. You
 
 - **Email:** summarises unread mail and drafts replies. A draft is sent only after you approve it.
 - **Calendar:** shows your day, books events and refuses clashes. You pick which event to delete.
-- **Tasks:** add, tick off or schedule them. Urgent emails become tasks automatically.
+- **Tasks:** add, tick off or schedule them. Each task you add also goes on Google Calendar: at its time, or all day today when it has none.
+- **Inbox summary:** every 5 minutes PAXA summarises your top unread emails and turns urgent ones into tasks. This runs only while the server is awake.
 - **Sample data:** visitors without the password get a made-up inbox and calendar, never yours.
 
 ## Run it

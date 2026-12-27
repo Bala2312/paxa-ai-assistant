@@ -8,6 +8,7 @@ import main
 from agents.base_agent import BaseAgent
 from core import security
 from core.errors import PaxaError
+from core.inbox import InboxDigest
 from core.orchestrator import Orchestrator
 from core.timeutil import day_bounds, now, parse_time
 from services.db_service import DbStore, init_db
@@ -90,7 +91,8 @@ def test_owner_tasks_survive_google_outage(client, monkeypatch):
         raise PaxaError("Google is down")
     monkeypatch.setattr(main.owner.provider, "events", down)
     client.post("/api/v1/login", json={"password": PASSWORD})
-    task_id = client.post("/api/v1/tasks", json={"description": "keep me"}).json()["id"]
+    client.post("/api/v1/tasks", json={"description": "keep me"})
+    task_id = main.owner.store.tasks()[-1]["id"]
     today = client.get("/api/v1/today").json()
     assert today["problem"] == "Google is down" and "keep me" in str(today["tasks"])
     # A failed booking must leave the task open.
@@ -145,14 +147,85 @@ def test_demo_chat_is_limited(client, answers, monkeypatch):
     assert codes == [200] * 20 + [429]
 
 
-def test_urgent_email_becomes_one_task(monkeypatch, answers):
+def test_digest_summarises_once_and_ranks(answers):
     init_db()
     boss = Orchestrator(DemoProvider(), DbStore())
-    monkeypatch.setattr(main, "owner", boss)
-    answers.append({"urgent": [{"id": "0", "task": "Send Meera the slides"}, {"id": "made-up", "task": "Ignore"}]})
-    asyncio.run(main.check_inbox())
-    asyncio.run(main.check_inbox())  # nothing new, so the AI isn't asked again
-    assert [t["description"] for t in boss.store.tasks()].count("Send Meera the slides") == 1
+    digest = InboxDigest(boss)
+    answers.append({"emails": [
+        {"id": "4", "summary": "News", "importance": 1, "task": "Read it"},
+        {"id": "0", "summary": "Wants slides", "importance": 3, "task": "Send Meera the slides"},
+        {"id": "made-up", "summary": "x", "importance": 3, "task": "Ignore"}, "junk"]})
+    answers.append({"emails": [{"id": i, "summary": "ok", "importance": 2, "task": None} for i in "123"]})
+    asyncio.run(digest.check())
+    assert [i["id"] for i in digest.items] == ["0", "4"] and digest.items[0]["urgent"]
+    asyncio.run(digest.check())  # the three the AI skipped are asked about again
+    asyncio.run(digest.check())  # nothing new, so the AI isn't asked
+    assert [i["id"] for i in digest.items] == ["0", "1", "2", "3", "4"] and not answers
+    tasks = [t["description"] for t in boss.store.tasks()]
+    assert tasks.count("Send Meera the slides") == 1 and "Read it" not in tasks and "Ignore" not in tasks
+    boss.provider._emails.pop(0)  # read in Gmail
+    asyncio.run(digest.check())
+    assert "0" not in [i["id"] for i in digest.items]
+
+
+def test_digest_keeps_last_summary_when_google_fails():
+    boss = Orchestrator(DemoProvider(), MemoryStore())
+    digest = InboxDigest(boss)
+    digest.items = [{"id": "old"}]
+
+    def down(*a):
+        raise PaxaError("Google is down")
+    boss.provider.emails = down
+    asyncio.run(digest.check())
+    assert digest.view()["items"] == [{"id": "old"}] and digest.view()["problem"] == "Google is down"
+
+
+def test_visitor_inbox_is_sample_data(client):
+    main.digest.items = [{"summary": "PRIVATE MAIL"}]
+    assert "PRIVATE MAIL" not in client.get("/api/v1/inbox").text
+    client.post("/api/v1/login", json={"password": PASSWORD})
+    assert "PRIVATE MAIL" in client.get("/api/v1/inbox").text
+
+
+def test_task_goes_on_calendar_and_leaves_with_it(client, answers):
+    def today():
+        return client.get("/api/v1/today").json()
+    client.post("/api/v1/tasks", json={"description": "Buy milk"})
+    entry = next(e for e in today()["events"] if e["title"] == "Buy milk")
+    assert entry["all_day"] and not entry["busy"]
+    task = next(t for t in today()["tasks"] if t["description"] == "Buy milk")
+    client.delete(f"/api/v1/tasks/{task['id']}")
+    assert "Buy milk" not in str(today())
+    # A booking replaces the all-day entry instead of adding a second one.
+    client.post("/api/v1/tasks", json={"description": "Call bank"})
+    task = next(t for t in today()["tasks"] if t["description"] == "Call bank")
+    assert client.post(f"/api/v1/tasks/{task['id']}/schedule", json={"start": tomorrow(16)}).status_code == 200
+    assert "Call bank" not in str(today())
+    # A task with a time may overlap a meeting, because it is only a reminder.
+    answers.append({"intent": "add_task", "title": "Ring Kavin", "start": tomorrow(11)})
+    assert "tomorrow at 11:00 AM" in client.post("/api/v1/chat", json={"message": "x"}).json()["reply"]
+    answers.append({"intent": "add_task", "title": "Late", "date": "2020-01-01"})
+    assert client.post("/api/v1/chat", json={"message": "x"}).json()["problem"]
+
+
+def test_task_is_kept_when_calendar_fails(client, monkeypatch):
+    def down(*a, **k):
+        raise PaxaError("Google is down")
+    monkeypatch.setattr(main.owner.provider, "create_task_event", down)
+    client.post("/api/v1/login", json={"password": PASSWORD})
+    result = client.post("/api/v1/tasks", json={"description": "still here"}).json()
+    assert result["problem"] and "still here" in str(main.owner.store.tasks())
+
+
+def test_old_database_gains_event_column():
+    from sqlalchemy import text
+    from services.db_service import engine
+    init_db()
+    with engine.begin() as db:
+        db.execute(text("ALTER TABLE tasks_followup DROP COLUMN event_id"))
+    init_db()
+    DbStore().add_task("migrated", "Low", "e1")
+    assert DbStore().tasks()[-1]["event_id"] == "e1"
 
 
 def test_all_day_event_and_past_booking():

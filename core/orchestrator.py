@@ -1,4 +1,5 @@
 import asyncio
+from datetime import timedelta
 
 from agents.base_agent import BaseAgent
 from agents.calendar_agent import CalendarAgent
@@ -14,17 +15,27 @@ Return JSON with "intent" and only the fields that intent needs:
 - "delete_event": remove a calendar event. "search" (words from its title, or ""), "date" or null
 - "read_email": read, check or summarise the inbox
 - "draft_email": write, reply to or send an email
-- "add_task": add a to-do or reminder. "title", "priority" (High, Medium or Low)
+- "add_task": add a to-do or reminder. "title", "priority" (High, Medium or Low),
+  "start" (YYYY-MM-DDTHH:MM:SS) only if a time is given, "date" (YYYY-MM-DD) only if just a day is given
 - "list_tasks": see to-dos
 - "complete_task": finish or remove a to-do. "task_id" (from the open tasks)
 - "chat": anything else
-Work out dates like "tomorrow" or "Friday" from the current time. If the user wants an event and gives a time, always use "schedule", even if other details are missing:
+Copy dates from this list, never count days yourself: {dates}
+A weekday means the first one listed, or the second if the user says "next week". If the user wants an event and gives a time, always use "schedule", even if other details are missing:
 make a short title such as "Call". If they give no time, use "chat".
 Use the conversation to resolve words like "it" or "that"."""
 
 CHAT = """You are PAXA, a professional and friendly executive assistant. Now: {now}. Answer in a few short sentences.
 You can show the calendar, book events, delete events the user picks, summarise unread email, draft emails and track tasks.
+Tasks also go on the calendar, and unread email is summarised every 5 minutes while you are running.
 You cannot move events, invite people or search the web. In this reply you have done none of those things, so never claim that you have. If details are missing, ask for them."""
+
+
+def upcoming_days() -> str:
+    """Two weeks of dates by name, because language models miscount weekdays."""
+    days = [now() + timedelta(days=n) for n in range(15)]
+    names = {0: "today, ", 1: "tomorrow, "}
+    return "; ".join(f"{names.get(n, '')}{day:%A} = {day:%Y-%m-%d}" for n, day in enumerate(days))
 
 
 class Orchestrator(BaseAgent):
@@ -51,7 +62,7 @@ class Orchestrator(BaseAgent):
         tasks = await asyncio.to_thread(self.store.tasks)
         moment = f"{now():%A %Y-%m-%d %H:%M}"
         listing = "; ".join(f"{t['id']}: {t['description']}" for t in tasks) or "none"
-        plan = await self.ask(ROUTER.format(now=moment, tasks=listing), message, history, as_json=True)
+        plan = await self.ask(ROUTER.format(now=moment, tasks=listing, dates=upcoming_days()), message, history, as_json=True)
         text = lambda key: str(plan.get(key) or "").strip()
         date = parse_time(text("date")) if text("date") else None
 
@@ -69,7 +80,7 @@ class Orchestrator(BaseAgent):
             case "draft_email":
                 return await self.mail.draft(message, history)
             case "add_task" if text("title"):
-                return await self.tasks.add(text("title"), text("priority"))
+                return await self.tasks.add(text("title"), text("priority"), parse_time(text("start")) if text("start") else date, bool(text("start")))
             case "list_tasks":
                 return await self.tasks.list()
             case "complete_task":

@@ -97,6 +97,23 @@ function showTasks() {
   }));
 }
 
+async function loadInbox() {
+  let inbox;
+  try { inbox = await api('inbox'); } catch { return; } // the next check tries again
+  $('inbox').hidden = !inbox.on;
+  $('inbox-time').textContent = inbox.checked_at ? `Checked at ${clock(inbox.checked_at)}` : inbox.problem ? '' : 'Checking now';
+  const rows = inbox.items.map((mail) => {
+    const who = make('div', {}, make('strong', { textContent: mail.name }));
+    if (mail.urgent) who.append(make('em', { textContent: 'Urgent' }));
+    return make('li', { title: mail.subject }, who, make('p', { textContent: mail.summary }));
+  });
+  if (inbox.problem) rows.unshift(make('li', { className: 'error', textContent: inbox.problem }));
+  else if (inbox.checked_at && !rows.length) rows.push(make('li', { textContent: 'You have no unread email.' }));
+  $('inbox-list').replaceChildren(...rows);
+  // The first check after PAXA wakes takes a few seconds.
+  if (inbox.on && !inbox.checked_at && !inbox.problem) setTimeout(loadInbox, 5000);
+}
+
 async function load() {
   try {
     day = await api('today');
@@ -199,6 +216,7 @@ async function start() {
   $('account').hidden = false;
   scene?.dropLetter();
   hello();
+  loadInbox();
   await load();
 }
 
@@ -209,7 +227,12 @@ $('add-task').onsubmit = async (e) => {
   e.preventDefault();
   const input = e.target.elements.description;
   if (!input.value.trim()) return;
-  try { await api('tasks', 'POST', { description: input.value.trim() }); input.value = ''; await load(); } catch (error) { reply(error.message, true); }
+  try {
+    const result = await api('tasks', 'POST', { description: input.value.trim() });
+    input.value = '';
+    if (result.problem) reply(result.reply, true);
+    await load();
+  } catch (error) { reply(error.message, true); }
 };
 $('account').onclick = async () => {
   if (mode === 'owner') { await api('logout', 'POST').catch(() => {}); return start(); }
@@ -225,6 +248,8 @@ $('login-form').onsubmit = async (e) => {
 
 setInterval(() => { if (document.hidden || !day.now) return; if (Date.now() - loadedAt > 110000) refresh(); else showDay(); }, 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - loadedAt > 60000) refresh(); });
+// Runs in background tabs too: an open tab keeps a free Render service awake, so the checks go on.
+setInterval(loadInbox, 60000);
 // A background refresh must not wipe a schedule form that is open.
 function refresh() { if (!$('tasks').querySelector('form:not([hidden])')) load(); }
 

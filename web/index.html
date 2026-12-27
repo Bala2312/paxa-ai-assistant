@@ -32,6 +32,10 @@
   </section>
 </main>
 <section class="chat" aria-label="Chat with PAXA">
+  <details id="inbox" class="inbox" open hidden>
+    <summary><h2>Unread email</h2> <span id="inbox-time"></span></summary>
+    <ul id="inbox-list"></ul>
+  </details>
   <div id="log" class="log" role="log" aria-live="polite" tabindex="0"></div>
   <form id="ask" class="ask">
     <textarea id="message" rows="1" maxlength="4000" placeholder="Ask about your day" aria-label="Message to PAXA"></textarea>

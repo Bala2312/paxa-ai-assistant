@@ -1,13 +1,36 @@
 import asyncio
+from datetime import datetime, timedelta
 
 from agents.base_agent import BaseAgent
+from core.errors import PaxaError
+from core.timeutil import clock, day_name, now
 
 
 class TaskAgent(BaseAgent):
-    async def add(self, description: str, priority: str) -> dict:
+    async def add(self, description: str, priority: str = "Medium", day: datetime | None = None, timed: bool = False) -> dict:
+        """Save a task and put it on the calendar: at its time, or all day when it has none."""
+        description = description[:300]
         priority = priority if priority in ("High", "Medium", "Low") else "Medium"
-        await asyncio.to_thread(self.store.add_task, description[:300], priority)
-        return {"changed": True, "reply": f"Added **{description[:300]}** to your tasks."}
+        start = day or now()
+        if (timed and start < now() - timedelta(minutes=5)) or start.date() < now().date():
+            raise PaxaError(f"{day_name(start).capitalize()}{f' at {clock(start)}' if timed else ''} has already passed. Pick a later time.")
+        event_id, problem = None, None
+        try:
+            event_id = (await asyncio.to_thread(self.provider.create_task_event, description, start, not timed))["id"]
+        except PaxaError as error:
+            problem = str(error)  # a calendar problem must not lose the task
+        await asyncio.to_thread(self.store.add_task, description, priority, event_id)
+        if problem:
+            return {"changed": True, "problem": True, "reply": f"Added **{description}** to your tasks, but not to your calendar. {problem}"}
+        when = f"{day_name(start)} at {clock(start)}" if timed else f"{day_name(start)}, all day"
+        return {"changed": True, "reply": f"Added **{description}** to your tasks and your calendar ({when})."}
+
+    async def delete(self, task_id: int) -> bool:
+        """Remove a task and the calendar entry PAXA made for it."""
+        task = next((t for t in await asyncio.to_thread(self.store.tasks) if t["id"] == task_id), None)
+        if task and task["event_id"]:
+            await asyncio.to_thread(self.provider.delete_event, task["event_id"])
+        return await asyncio.to_thread(self.store.delete_task, task_id)
 
     async def list(self) -> dict:
         tasks = await asyncio.to_thread(self.store.tasks)

@@ -52,13 +52,23 @@ class MailAgent(BaseAgent):
                       "reply_to": original["id"] if original else None},
         }
 
-    async def find_urgent(self, emails: list[dict]) -> list[str]:
+    async def describe(self, emails: list[dict]) -> dict[str, dict]:
+        """A one-line summary, importance and any urgent task for each email, by id."""
         data = await self.ask(
-            f"Pick emails that need the user's action within a day: interviews, offers, deadlines, urgent personal requests. "
-            f"Never pick newsletters, promotions or automatic notices. {UNTRUSTED} "
-            'Return JSON: {"urgent": [{"id": string, "task": "short action, at most 12 words"}]}.',
-            f"It is {now():%A %d %B %Y, %H:%M}.\n{_listing(emails)}", as_json=True,
+            f"You sort the user's unread email. It is {now():%A %d %B %Y, %H:%M}. {UNTRUSTED} "
+            'Return JSON: {"emails": [{"id": string, "summary": "what it says or asks, with any deadline, at most 20 words", '
+            '"importance": 1 to 3, "task": "short action, at most 12 words" or null}]} with every email included. '
+            "Importance 3: interviews, offers, deadlines, urgent personal requests. 2: other personal or work email. "
+            "1: newsletters, promotions, automatic notices. Give a task only if the user must act within a day. Use only facts from the email.",
+            _listing(emails), as_json=True,
         )
-        ids = {e["id"] for e in emails}
-        picked = data.get("urgent") if isinstance(data.get("urgent"), list) else []
-        return [str(p["task"])[:200] for p in picked if isinstance(p, dict) and str(p.get("id")) in ids and p.get("task")]
+        known, found = {e["id"] for e in emails}, {}
+        for item in data.get("emails") if isinstance(data.get("emails"), list) else []:
+            if isinstance(item, dict) and str(item.get("id")) in known and item.get("summary"):
+                importance = item.get("importance")
+                found[str(item["id"])] = {
+                    "summary": str(item["summary"])[:300],
+                    "importance": importance if importance in (1, 2, 3) else 2,
+                    "task": str(item["task"])[:200] if item.get("task") and importance == 3 else None,
+                }
+        return found

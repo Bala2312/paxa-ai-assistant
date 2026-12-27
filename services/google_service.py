@@ -95,8 +95,25 @@ class GoogleProvider:
         return self._event(item)
 
     @_friendly
+    def create_task_event(self, title: str, start: datetime, all_day: bool) -> dict:
+        """Put a task on the calendar. It shows as free, so it never clashes with meetings."""
+        if all_day:
+            times = {"start": {"date": start.date().isoformat()}, "end": {"date": (start.date() + timedelta(days=1)).isoformat()}}
+        else:
+            moment = lambda value: {"dateTime": value.isoformat(), "timeZone": str(config.TIMEZONE)}
+            times = {"start": moment(start), "end": moment(start + timedelta(minutes=30))}
+        item = self._service("calendar", "v3").events().insert(calendarId="primary", body={
+            "summary": title, "description": "Task added by PAXA", "transparency": "transparent", **times,
+        }).execute()
+        return self._event(item)
+
+    @_friendly
     def delete_event(self, event_id: str):
-        self._service("calendar", "v3").events().delete(calendarId="primary", eventId=event_id).execute()
+        try:
+            self._service("calendar", "v3").events().delete(calendarId="primary", eventId=event_id).execute()
+        except HttpError as error:
+            if error.status_code not in (404, 410):  # already gone is fine
+                raise
 
     # --- Gmail ---
 

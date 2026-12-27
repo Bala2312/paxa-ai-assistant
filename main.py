@@ -14,15 +14,17 @@ from pydantic import BaseModel, Field
 
 from core import config, security
 from core.errors import PaxaError
+from core.inbox import InboxDigest
 from core.orchestrator import Orchestrator
 from core.timeutil import now, parse_time
 from services.db_service import DbStore, init_db
-from services.demo_service import DemoProvider, MemoryStore
+from services.demo_service import SAMPLE_DIGEST, DemoProvider, MemoryStore
 from services.google_service import GoogleProvider
 
 OWNER_COOKIE, DEMO_COOKIE = "paxa_owner", "paxa_demo"
 
 owner = Orchestrator(GoogleProvider(), DbStore())
+digest = InboxDigest(owner)
 demos: OrderedDict[str, tuple[float, Orchestrator]] = OrderedDict()
 DEMO_SECONDS, MAX_DEMOS = 2 * 3600, 200
 
@@ -33,22 +35,10 @@ demo_chat_overall = security.RateLimit(100, 3600)
 demo_chat_burst = security.RateLimit(6, 60)  # keeps AI capacity free for the owner
 
 
-async def check_inbox():
-    """Turn new urgent emails into high-priority tasks, once per email."""
-    emails = await asyncio.to_thread(owner.provider.emails, True, 10)
-    fresh = await asyncio.to_thread(owner.store.unseen, [e["id"] for e in emails])
-    emails = [e for e in emails if e["id"] in fresh]
-    if not emails:
-        return
-    for task in await owner.mail.find_urgent(emails):
-        await asyncio.to_thread(owner.store.add_task, task, "High")
-    await asyncio.to_thread(owner.store.mark_seen, [e["id"] for e in emails])
-
-
 async def inbox_watch():
     while True:
         try:
-            await check_inbox()
+            await digest.check()
         except Exception as error:
             print(f"Inbox check failed: {type(error).__name__}: {error}")
         await asyncio.sleep(config.INBOX_WATCH_SECONDS)
@@ -186,6 +176,14 @@ async def today(space: Space):
     return result
 
 
+@app.get("/api/v1/inbox")
+def inbox(space: Space):
+    """The latest email summary. Visitors get a ready-made one, so it costs no AI calls."""
+    if space is not owner:
+        return {"on": True, "items": SAMPLE_DIGEST, "checked_at": now().isoformat(), "problem": None}
+    return {"on": config.INBOX_WATCH, **digest.view()}
+
+
 @app.post("/api/v1/chat")
 async def chat(data: Chat, request: Request, space: Space):
     if space is not owner:
@@ -197,8 +195,8 @@ async def chat(data: Chat, request: Request, space: Space):
 
 
 @app.post("/api/v1/tasks", status_code=201)
-def add_task(data: NewTask, space: Space):
-    return {"id": space.store.add_task(data.description.strip())}
+async def add_task(data: NewTask, space: Space):
+    return await space.tasks.add(data.description.strip())
 
 
 @app.post("/api/v1/tasks/{task_id}/complete")
@@ -209,8 +207,8 @@ def complete_task(task_id: int, space: Space):
 
 
 @app.delete("/api/v1/tasks/{task_id}")
-def delete_task(task_id: int, space: Space):
-    if not space.store.delete_task(task_id):
+async def delete_task(task_id: int, space: Space):
+    if not await space.tasks.delete(task_id):
         raise HTTPException(404, "That task no longer exists.")
     return {"deleted": True}
 
@@ -225,6 +223,8 @@ async def schedule_task(task_id: int, data: Schedule, space: Space):
     if result.get("conflict"):
         raise HTTPException(409, re.sub(r"\*\*", "", result["reply"]))
     await asyncio.to_thread(space.store.set_task, task_id, "Scheduled", result["event"]["start"])
+    if task["event_id"]:  # the booking replaces the task's all-day entry
+        await asyncio.to_thread(space.provider.delete_event, task["event_id"])
     return result
 
 

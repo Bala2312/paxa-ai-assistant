@@ -4,6 +4,15 @@ from datetime import datetime, timedelta
 from core.timeutil import day_bounds, now, parse_time
 
 
+SAMPLE_DIGEST = [
+    {"id": "0", "name": "Meera Nair", "subject": "Slides for the project review", "summary": "Needs your final slides by 1 PM today, before you meet.", "urgent": True},
+    {"id": "1", "name": "Placement Cell", "subject": "Interview slot confirmation", "summary": "Mock interview tomorrow at 11 AM. Reply by 6 PM today to keep your slot.", "urgent": True},
+    {"id": "3", "name": "Arjun Rao", "subject": "Dataset access", "summary": "Asks you to check the shared dataset folder opens before the 9 PM call.", "urgent": False},
+    {"id": "2", "name": "Library", "subject": "Book due tomorrow", "summary": "'Designing Data-Intensive Applications' is due back tomorrow by 5 PM.", "urgent": False},
+    {"id": "4", "name": "Weekly Digest", "subject": "This week in tech", "summary": "Newsletter with ten articles from this week.", "urgent": False},
+]
+
+
 class DemoProvider:
     configured = True
 
@@ -40,6 +49,11 @@ class DemoProvider:
     def create_event(self, title: str, start: datetime, minutes: int) -> dict:
         return self._add(title, start, minutes)
 
+    def create_task_event(self, title: str, start: datetime, all_day: bool) -> dict:
+        event = self._add(title, day_bounds(start)[0] if all_day else start, 24 * 60 if all_day else 30)
+        event.update(all_day=all_day, busy=False)
+        return event
+
     def delete_event(self, event_id: str):
         self._events = [e for e in self._events if e["id"] != event_id]
 
@@ -60,8 +74,8 @@ class MemoryStore:
     def tasks(self) -> list[dict]:
         return [dict(t) for t in self._tasks]
 
-    def add_task(self, description: str, priority: str = "Medium") -> int:
-        self._tasks = self._tasks[-49:] + [{"id": self._next, "description": description, "priority": priority}]
+    def add_task(self, description: str, priority: str = "Medium", event_id: str | None = None) -> int:
+        self._tasks = self._tasks[-49:] + [{"id": self._next, "description": description, "priority": priority, "event_id": event_id}]
         self._next += 1
         return self._next - 1
 

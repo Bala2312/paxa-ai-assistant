@@ -6,6 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.stdout.reconfigure(encoding="utf-8")
 from core.orchestrator import Orchestrator
+from core.timeutil import parse_time
 from services.demo_service import DemoProvider, MemoryStore
 
 CASES = [
@@ -16,6 +17,8 @@ CASES = [
     ("Read my unread email", lambda r: "Meera" in r["reply"] or "slides" in r["reply"].lower()),
     ("Reply to Meera that the slides will be there by noon", lambda r: r["draft"]["to"] == "meera.nair@example.com"),
     ("Remind me to pay the electricity bill", lambda r: r.get("changed") and "lectricity" in r["reply"]),
+    ("Add a task to submit the report on Friday at 4pm", lambda r: "Friday" in r["reply"] and "4:00 PM" in r["reply"]),
+    ("Book a haircut on Wednesday at 6pm", lambda r: parse_time(r["event"]["start"]).strftime("%A %H") == "Wednesday 18"),
     ("I returned the library book, tick it off", lambda r: r.get("changed") and "library" in r["reply"]),
     ("Clear my tasks for the weekend", lambda r: "delete_choices" not in r),
     ("Thanks, what can you do?", lambda r: len(r["reply"]) > 20),

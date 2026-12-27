@@ -1,7 +1,7 @@
 """Tasks, chat history and already-checked emails."""
 import datetime
 
-from sqlalchemy import Column, DateTime, Integer, String, Text, create_engine
+from sqlalchemy import Column, DateTime, Integer, String, Text, create_engine, inspect, text
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 from core.config import DATABASE_URL
@@ -26,6 +26,7 @@ class TaskFollowup(Base):
     priority = Column(String)
     status = Column(String, default="Pending")
     scheduled_time = Column(String, nullable=True)
+    event_id = Column(String, nullable=True)  # the task's own entry on the calendar
     created_at = Column(DateTime, default=_utcnow)
 
 
@@ -45,17 +46,21 @@ class SeenEmail(Base):
 
 def init_db():
     Base.metadata.create_all(bind=engine)
+    # Databases made before tasks were linked to the calendar lack this column.
+    if "event_id" not in {c["name"] for c in inspect(engine).get_columns("tasks_followup")}:
+        with engine.begin() as connection:
+            connection.execute(text("ALTER TABLE tasks_followup ADD COLUMN event_id VARCHAR"))
 
 
 class DbStore:
     def tasks(self) -> list[dict]:
         with SessionLocal() as db:
             rows = db.query(TaskFollowup).filter(TaskFollowup.status == "Pending").order_by(TaskFollowup.id).all()
-            return [{"id": t.id, "description": t.description, "priority": t.priority} for t in rows]
+            return [{"id": t.id, "description": t.description, "priority": t.priority, "event_id": t.event_id} for t in rows]
 
-    def add_task(self, description: str, priority: str = "Medium") -> int:
+    def add_task(self, description: str, priority: str = "Medium", event_id: str | None = None) -> int:
         with SessionLocal() as db:
-            task = TaskFollowup(description=description, priority=priority)
+            task = TaskFollowup(description=description, priority=priority, event_id=event_id)
             db.add(task)
             db.commit()
             return task.id
