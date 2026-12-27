@@ -1,98 +1,43 @@
-import json
 import asyncio
-from datetime import datetime, time
-from .base_agent import BaseAgent
-from agents.mail_agent import MailAgent 
+from datetime import datetime, timedelta
+
+from agents.base_agent import BaseAgent
+from core.errors import PaxaError
+from core.timeutil import clock, day_bounds, day_name, now, parse_time
+
 
 class CalendarAgent(BaseAgent):
-    def __init__(self):
-        super().__init__(
-            role_description="PAXA Scheduling Expert. Extracts dates, checks conflicts, and views agendas."
-        )
-        self.mail_helper = MailAgent()
+    async def day(self, day: datetime) -> list[dict]:
+        return await asyncio.to_thread(self.provider.events, *day_bounds(day))
 
-    async def get_todays_agenda(self) -> str:
-        """Fetches all events for the current day from Google Calendar."""
-        service = self.mail_helper._get_google_service('calendar', 'v3')
-        if not service: return "❌ Calendar service unavailable."
+    async def agenda(self, day: datetime) -> dict:
+        events = await self.day(day)
+        name = day_name(day)
+        if not events:
+            return {"reply": f"Your calendar is clear {name}."}
+        lines = [f"- **{'All day' if e['all_day'] else clock(parse_time(e['start']))}** {e['title']}" for e in events]
+        return {"reply": f"Here's your calendar for {name}:\n" + "\n".join(lines)}
 
-        now = datetime.now()
-        # Define the start and end of TODAY in IST (+05:30)
-        start_of_day = datetime.combine(now.date(), time.min).isoformat() + "+05:30"
-        end_of_day = datetime.combine(now.date(), time.max).isoformat() + "+05:30"
+    async def schedule(self, title: str, start: datetime, minutes: int = 60) -> dict:
+        if start < now() - timedelta(minutes=5):
+            raise PaxaError(f"{clock(start)} {day_name(start)} has already passed. Pick a later time.")
+        minutes = min(max(minutes, 5), 24 * 60)
+        # Check and create must see the same calendar, so any failure here stops the booking.
+        nearby = await asyncio.to_thread(self.provider.events, start, start + timedelta(minutes=minutes))
+        clash = next((e for e in nearby if e["busy"] and not e["all_day"]), None)
+        if clash:
+            return {"conflict": True, "reply": f"You already have **{clash['title']}** from {clock(parse_time(clash['start']))} "
+                                               f"to {clock(parse_time(clash['end']))} {day_name(start)}. Nothing was booked. Try another time."}
+        event = await asyncio.to_thread(self.provider.create_event, title, start, minutes)
+        return {"changed": True, "event": event, "reply": f"Booked **{title}** for {clock(start)} {day_name(start)}."}
 
-        try:
-            events_result = service.events().list(
-                calendarId='primary',
-                timeMin=start_of_day,
-                timeMax=end_of_day,
-                singleEvents=True,
-                orderBy='startTime'
-            ).execute()
-
-            events = events_result.get('items', [])
-            if not events:
-                return "📅 Your calendar is clear for today!"
-
-            agenda_text = "🗓️ **Here is your agenda for today:**\n"
-            for event in events:
-                start = event['start'].get('dateTime', event['start'].get('date'))
-                # Formats "2026-03-31T13:00:00+05:30" to "01:00 PM"
-                time_obj = datetime.fromisoformat(start.replace('Z', '+00:00'))
-                time_str = time_obj.strftime('%I:%M %p')
-                agenda_text += f"- **{time_str}**: {event.get('summary', 'No Title')}\n"
-            
-            return agenda_text
-        except Exception as e:
-            return f"❌ Error fetching agenda: {str(e)}"
-
-    async def process_calendar_request(self, user_input: str) -> str:
-        today_context = datetime.now().strftime("%Y-%m-%d")
-        
-        intent_prompt = f"""
-        Today's Date is: {today_context}
-        User said: "{user_input}"
-
-        Instructions:
-        1. Identify if the intent is "view" (asking what is on the calendar) or "schedule" (adding something).
-        2. If "view", return intent "view".
-        3. If "schedule", extract the time into ISO format (YYYY-MM-DDTHH:MM:SS) and a task_name.
-        4. If only a time is given (e.g., "2pm"), use today's date: {today_context}.
-
-        Return JSON only:
-        {{
-            "intent": "view" | "schedule",
-            "time_iso": "YYYY-MM-DDTHH:MM:SS" | null,
-            "task_name": "string" | null
-        }}
-        """
-        
-        try:
-            analysis_str = await self._call_llm(intent_prompt, require_json=True)
-            data = json.loads(analysis_str)
-
-            # --- CASE 1: VIEW AGENDA ---
-            if data.get("intent") == "view":
-                print("📅 Orchestrator: Fetching Today's Agenda...")
-                return await self.get_todays_agenda()
-
-            # --- CASE 2: SCHEDULE EVENT ---
-            if data.get("intent") == "schedule" and data.get("time_iso"):
-                start_time = data["time_iso"]
-                print(f"📅 Checking conflicts for: {start_time}")
-                
-                conflicts = await self.mail_helper.check_calendar_conflict(start_time)
-                
-                if conflicts:
-                    c_name = conflicts[0].get('summary', 'an existing event')
-                    return f"⚠️ **Conflict Detected!** You already have '{c_name}' at that time. Try another slot?"
-                
-                return await self.mail_helper.create_calendar_event(
-                    summary=data.get("task_name", "Meeting"),
-                    start_time=start_time
-                )
-
-            return "I couldn't identify if you want to view or schedule. Could you please clarify?"
-            
-        except Exception as e:
-            return f"❌ Logic Error: {str(e)}"
+    async def find_to_delete(self, search: str, day: datetime | None) -> dict:
+        """Offers matches. Nothing is deleted until the user picks one."""
+        if not search and not day:
+            return {"reply": "Which event should I delete? Tell me its name or its day."}
+        window = day_bounds(day) if day else (now() - timedelta(hours=12), now() + timedelta(days=60))
+        events = await asyncio.to_thread(self.provider.events, *window, search)
+        if not events:
+            return {"reply": f"I couldn't find {f'an event called “{search}”' if search else 'any events'} "
+                             f"{day_name(day) if day else 'in the next 60 days'}."}
+        return {"reply": "Choose the event to delete.", "delete_choices": events[:5]}

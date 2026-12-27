@@ -1,14 +1,13 @@
-# Environments
 venv/
 .env
-
-# Python cache
 __pycache__/
 *.pyc
-
-# Mac OS (just in case)
+.pytest_cache/
 .DS_Store
 
-# Google API Secrets
+# Google sign-in
 credentials.json
 token.json
+
+# Private chats and tasks
+*.db

@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: paxa
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /health
+    envVars:
+      - key: PAXA_PASSWORD
+        generateValue: true
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GOOGLE_TOKEN_CONTENT
+        sync: false

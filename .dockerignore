@@ -1,0 +1,9 @@
+.git
+.env
+credentials.json
+token.json
+*.db
+venv
+**/__pycache__
+.pytest_cache
+tests

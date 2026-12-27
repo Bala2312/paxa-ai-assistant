@@ -1,198 +1,64 @@
-import os
-import json
-import base64
-from datetime import datetime, timedelta
-from email.mime.text import MIMEText
-from googleapiclient.discovery import build
-from agents.base_agent import BaseAgent
+import asyncio
+import re
+
+from agents.base_agent import UNTRUSTED, BaseAgent
+from core.timeutil import now
+
+ADDRESS = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+
+
+def _listing(emails: list[dict]) -> str:
+    return "\n".join(f"[id {e['id']}] From: {e['name']} <{e['address']}> | Subject: {e['subject']} | {e['snippet']}" for e in emails)
+
 
 class MailAgent(BaseAgent):
-    def __init__(self):
-        super().__init__(role_description="You are PAXA's Email and Calendar Specialist. You extract tasks from emails, draft replies, and manage Google Calendar events.")
-        self.local_tz = 'Asia/Kolkata' # IST Timezone
-        self.ist_offset = "+05:30"
+    async def summarise(self, request: str) -> dict:
+        emails = await asyncio.to_thread(self.provider.emails, True, 10)
+        if not emails:
+            return {"reply": "You have no unread email."}
+        reply = await self.ask(
+            f"You are PAXA, a concise executive assistant. It is {now():%A %d %B %Y, %H:%M}. {UNTRUSTED} "
+            "Say what needs action, most urgent first, as at most five short markdown bullets: "
+            "**what to do**, then who asked and any deadline. Mention only facts from the emails. "
+            "End with one line counting the emails that need nothing. Never show ids.",
+            f"Request: {request}\n\nUnread emails:\n{_listing(emails)}",
+        )
+        return {"reply": reply}
 
-    def _get_google_service(self, name, version):
-        """Helper to build Google API services."""
-        if not self.creds:
-            return None
-        return build(name, version, credentials=self.creds)
-
-    def _format_iso_time(self, time_str: str):
-        """Standardizes time strings for Google API."""
-        clean_time = time_str.replace('Z', '')
-        if 'T' not in clean_time:
-            clean_time = f"{datetime.now().strftime('%Y-%m-%d')}T{clean_time}"
-        return clean_time
-
-    # --- CALENDAR METHODS ---
-
-    async def delete_calendar_event(self, event_name: str):
-        """Searches for an event by name and deletes it."""
-        service = self._get_google_service('calendar', 'v3')
-        if not service: return "❌ Calendar service unavailable."
-
-        try:
-            now = datetime.utcnow()
-            time_min = (now - timedelta(days=7)).isoformat() + 'Z'
-            
-            events_result = service.events().list(
-                calendarId='primary', q=event_name, timeMin=time_min,
-                singleEvents=True, orderBy='startTime'
-            ).execute()
-            
-            events = events_result.get('items', [])
-            if not events:
-                return f"🔍 Could not find an event named '{event_name}' on your calendar."
-
-            event_id = events[0]['id']
-            event_title = events[0].get('summary', 'Unknown Event')
-            service.events().delete(calendarId='primary', eventId=event_id).execute()
-            
-            return f"🗑️ Successfully deleted '{event_title}' from your calendar."
-            
-        except Exception as e:
-            return f"❌ Delete Error: {str(e)}"
-
-    async def check_calendar_conflict(self, start_time: str):
-        """Checks for conflicts using the correct IST offset."""
-        service = self._get_google_service('calendar', 'v3')
-        if not service: return []
-
-        start_iso = self._format_iso_time(start_time)
-        dt_start = datetime.fromisoformat(start_iso)
-        dt_end = dt_start + timedelta(hours=1)
-
-        events_result = service.events().list(
-            calendarId='primary',
-            timeMin=dt_start.isoformat() + self.ist_offset,
-            timeMax=dt_end.isoformat() + self.ist_offset,
-            singleEvents=True,
-            orderBy='startTime'
-        ).execute()
-
-        return events_result.get('items', [])
-
-    async def create_calendar_event(self, summary: str, start_time: str):
-        """Creates a 1-hour event in IST."""
-        service = self._get_google_service('calendar', 'v3')
-        if not service: return "❌ Calendar service unavailable."
-
-        start_iso = self._format_iso_time(start_time)
-        dt_start = datetime.fromisoformat(start_iso)
-        dt_end = dt_start + timedelta(hours=1)
-
-        event = {
-            'summary': summary,
-            'description': 'Scheduled by PAXA Executive Assistant',
-            'start': {
-                'dateTime': dt_start.isoformat(),
-                'timeZone': self.local_tz,
-            },
-            'end': {
-                'dateTime': dt_end.isoformat(),
-                'timeZone': self.local_tz,
-            },
+    async def draft(self, request: str, history: list[dict]) -> dict:
+        """Writes a draft. It is only sent when the user approves it on screen."""
+        emails = await asyncio.to_thread(self.provider.emails, False, 10)
+        data = await self.ask(
+            f"You draft emails for the user. It is {now():%A %d %B %Y}. {UNTRUSTED} "
+            'Return JSON: {"reply_to_id": id of the inbox email being answered or null, "to": address or "", '
+            '"subject": string, "body": string}. Be professional and brief. Never invent facts, names or addresses. '
+            "Leave the closing signature without a name unless the user gave it.",
+            f"Request: {request}\n\nRecent inbox:\n{_listing(emails)}", history, as_json=True,
+        )
+        original = next((e for e in emails if e["id"] == str(data.get("reply_to_id"))), None)
+        subject = str(data.get("subject") or "").replace("\n", " ").strip()
+        if original:
+            to = original["address"]
+            subject = original["subject"] if original["subject"].lower().startswith("re:") else f"Re: {original['subject']}"
+        else:
+            # Accept only an address the user typed or one that is in the inbox.
+            known = {a.lower() for a in ADDRESS.findall(request)} | {e["address"].lower() for e in emails}
+            to = str(data.get("to") or "").strip()
+            to = to if to.lower() in known else ""
+        return {
+            "reply": "Here's a draft. It won't be sent until you approve it." if to
+            else "Here's a draft. Add the recipient's address, then approve it.",
+            "draft": {"to": to, "subject": subject, "body": str(data.get("body") or "").strip(),
+                      "reply_to": original["id"] if original else None},
         }
 
-        try:
-            res = service.events().insert(calendarId='primary', body=event).execute()
-            return f"✅ Event Created: [View on Google Calendar]({res.get('htmlLink')})"
-        except Exception as e:
-            return f"❌ Calendar Error: {str(e)}"
-
-    # --- EMAIL METHODS ---
-
-    async def extract_tasks(self, user_input: str):
-        """Reads unread emails and summarizes tasks WITHOUT creating events."""
-        service = self._get_google_service('gmail', 'v1')
-        if not service: return "Gmail service unavailable."
-
-        results = service.users().messages().list(userId='me', labelIds=['INBOX'], q='is:unread', maxResults=5).execute()
-        messages = results.get('messages', [])
-
-        if not messages:
-            return "📬 No new unread emails found."
-
-        email_data = ""
-        for msg in messages:
-            m = service.users().messages().get(userId='me', id=msg['id']).execute()
-            snippet = m.get('snippet', '')
-            email_data += f"- {snippet}\n"
-
-        prompt = f"""
-        You are PAXA, a concise Executive Assistant. 
-        Analyze these email snippets: {email_data}
-
-        STRICT OUTPUT RULES:
-        1. Provide ONLY a bulleted "To-Do List". 
-        2. Limit to the top 5 most urgent items.
-        3. Format: [Task Name] - [Deadline/Time]
-        4. DO NOT explain your reasoning.
-        5. DO NOT include "ID: X" markers or repeat old summaries.
-        6. If an item is not urgent, ignore it.
-
-        Example Output:
-        📋 **PAXA TO-DO LIST**
-        * 🚨 **Internship Application** - TODAY @ 12:00 PM
-        * 💻 **LG Soft Coding Test** - TODAY @ 3:00 PM
-        """
-        return await self._call_llm(prompt)
-
-    async def send_email(self, recipient: str, subject: str, body: str):
-        """Sends an email."""
-        service = self._get_google_service('gmail', 'v1')
-        if not service: return "Gmail service unavailable."
-
-        message = MIMEText(body)
-        message['to'] = recipient
-        message['subject'] = subject
-        
-        raw = base64.urlsafe_b64encode(message.as_bytes()).decode()
-        try:
-            service.users().messages().send(userId='me', body={'raw': raw}).execute()
-            return f"📧 Email sent to {recipient}!"
-        except Exception as e:
-            return f"❌ Email Error: {str(e)}"
-
-    # --- DRAFTING METHOD (Fixed for Streamlit UI Buttons) ---
-    async def draft_email(self, user_input: str):
-        """Drafts an email and ensures the [DRAFT] tag triggers the UI buttons."""
-        service = self._get_google_service('gmail', 'v1')
-        if not service: return "Gmail service unavailable."
-
-        # Fetch recent context to find the right recipient
-        results = service.users().messages().list(userId='me', labelIds=['INBOX'], maxResults=10).execute()
-        messages = results.get('messages', [])
-
-        email_context = ""
-        if messages:
-            for msg in messages:
-                m = service.users().messages().get(userId='me', id=msg['id']).execute()
-                headers = m.get('payload', {}).get('headers', [])
-                sender = next((h['value'] for h in headers if h['name'] == 'From'), 'Unknown')
-                subject = next((h['value'] for h in headers if h['name'] == 'Subject'), 'No Subject')
-                email_context += f"- From: {sender} | Subject: {subject}\n"
-
-        prompt = f"""
-        SYSTEM INSTRUCTIONS:
-        You are PAXA. You are currently in 'Drafting Mode'. 
-        You must find the correct recipient from this inbox context:
-        {email_context}
-
-        USER REQUEST: "{user_input}"
-
-        STRICT OUTPUT FORMATTING RULES:
-        1. Your response MUST start with the exact string: [DRAFT]
-        2. You MUST include the recipient's email address in this format: Target: [email]
-        3. You MUST include the message content in this format: Body: [message]
-        4. Keep the tone professional and concise.
-        5. DO NOT provide any introductory text or conversational filler.
-
-        EXAMPLE OF IDEAL OUTPUT:
-        [DRAFT]
-        Target: HR@company.com
-        Body: Dear Team, I have successfully submitted my internship application form. Thank you.
-        """
-        
-        return await self._call_llm(prompt)
+    async def find_urgent(self, emails: list[dict]) -> list[str]:
+        data = await self.ask(
+            f"Pick emails that need the user's action within a day: interviews, offers, deadlines, urgent personal requests. "
+            f"Never pick newsletters, promotions or automatic notices. {UNTRUSTED} "
+            'Return JSON: {"urgent": [{"id": string, "task": "short action, at most 12 words"}]}.',
+            f"It is {now():%A %d %B %Y, %H:%M}.\n{_listing(emails)}", as_json=True,
+        )
+        ids = {e["id"] for e in emails}
+        picked = data.get("urgent") if isinstance(data.get("urgent"), list) else []
+        return [str(p["task"])[:200] for p in picked if isinstance(p, dict) and str(p.get("id")) in ids and p.get("task")]
